@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Scripts Evaluation Calculation</title>
+
+<!-- XLSX -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<!-- jsPDF -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+
+<style>
+body{
+    font-family:Segoe UI;
+    margin:0;
+    padding:15px;
+    background:#eef2ff;
+}
+
+h2{
+    text-align:center;
+    color:#1f3c88;
+}
+
+.controls{
+    margin:15px 0;
+    display:flex;
+    justify-content:space-between;
+    flex-wrap:wrap;
+}
+
+input[type="text"]{
+    padding:6px;
+    width:220px;
+}
+
+button{
+    padding:6px 12px;
+    margin:2px;
+    border:none;
+    background:#2952cc;
+    color:white;
+    cursor:pointer;
+}
+
+button:hover{
+    background:#122a6b;
+}
+
+.table-container{
+    width:100%;
+    height:85vh;     /* Full screen height */
+    overflow-y:auto;
+    overflow-x:auto;
+    border:2px solid black;
+    background:white;
+}
+
+table{
+    border-collapse:collapse;
+    width:100%;
+    min-width:1000px;
+}
+
+th,td{
+    border:1px solid black;
+    padding:6px;
+    text-align:center;
+}
+
+/* Freeze ONLY top row */
+thead tr:first-child th{
+    position:sticky;
+    top:0;
+    background:#1f3c88;
+    color:white;
+    z-index:5;
+}
+
+.minimum{
+    background:#ffeb3b;
+    font-weight:bold;
+}
+
+tfoot{
+    background:#1f3c88;
+    color:white;
+    font-weight:bold;
+}
+
+.tabs{
+    margin-top:10px;
+    margin-bottom:10px;
+}
+
+.tab-btn{
+    margin-right:5px;
+}
+
+.sheet{
+    display:none;
+}
+.sheet.active{
+    display:block;
+}
+</style>
+</head>
+
+<body>
+
+<h2>SCRIPTS EVALUATION CALCULATION</h2>
+
+<input type="file" id="file" accept=".xlsx,.xls">
+
+<div class="controls">
+    <input type="text" id="searchInput" placeholder="Search..." onkeyup="searchTable()">
+    <div>
+        <button onclick="exportExcel()">Export Excel</button>
+        <button onclick="exportPDF()">Export PDF</button>
+        <button onclick="window.print()">Print</button>
+    </div>
+</div>
+
+<div class="tabs" id="tabs"></div>
+<div id="sheetsArea"></div>
+
+<script>
+
+let activeTableId="";
+
+document.getElementById("file").addEventListener("change", function(e){
+
+const reader = new FileReader();
+
+reader.onload = function(event){
+
+const wb = XLSX.read(new Uint8Array(event.target.result), {type:"array"});
+
+document.getElementById("tabs").innerHTML="";
+document.getElementById("sheetsArea").innerHTML="";
+
+wb.SheetNames.forEach((sheetName,index)=>{
+
+const sheet = wb.Sheets[sheetName];
+const raw = XLSX.utils.sheet_to_json(sheet,{header:1,defval:""});
+if(raw.length==0) return;
+
+let headerIndex=0;
+raw.forEach((r,i)=>{
+let txt=r.join(" ").toLowerCase();
+if(txt.includes("script") && txt.includes("rate")){
+headerIndex=i;
+}
+});
+
+const data = XLSX.utils.sheet_to_json(sheet,{
+range:headerIndex,
+defval:""
+});
+if(data.length==0) return;
+
+function findColumn(obj,keywords){
+let keys=Object.keys(obj);
+for(let k of keys){
+let clean=k.toLowerCase().replace(/\s|\./g,"");
+for(let word of keywords){
+if(clean.includes(word)) return k;
+}
+}
+return null;
+}
+
+let container=document.createElement("div");
+container.className="sheet";
+container.id="sheet_"+index;
+if(index===0){
+container.classList.add("active");
+activeTableId="table_"+index;
+}
+
+let html=`<div class="table-container">
+<table id="table_${index}">
+<thead>
+<tr>
+<th>Sl.No</th>
+<th>Emp Code</th>
+<th>Name</th>
+<th>Total Scripts</th>
+<th>Sub Code</th>
+<th>Scripts</th>
+<th>Rate</th>
+<th>Amount</th>
+<th>Total</th>
+</tr>
+</thead><tbody>`;
+
+let grouped={};
+let grandScripts=0;
+let grandAmount=0;
+let grandTotal=0;
+
+data.forEach(row=>{
+
+let sl = row[findColumn(row,["sl","sno"])] || "";
+let emp = row[findColumn(row,["empcode","employeecode"])] || "";
+let name = row[findColumn(row,["name"])] || "";
+let subcode = row[findColumn(row,["subcode"])] || "";
+let scripts = Number(row[findColumn(row,["script"])]) || 0;
+let rate = Number(row[findColumn(row,["rate"])]) || 0;
+
+if(!emp || !name) return;
+
+if(!grouped[emp]){
+grouped[emp]={sl,emp,name,rows:[],totalScripts:0};
+}
+
+grouped[emp].rows.push({subcode,scripts,rate});
+grouped[emp].totalScripts+=scripts;
+
+});
+
+Object.values(grouped).forEach(group=>{
+
+let totalScripts=group.totalScripts;
+let rate=group.rows[0].rate;
+let payable=totalScripts<5?5:totalScripts;
+let totalAmount=payable*rate;
+
+grandScripts+=totalScripts;
+grandTotal+=totalAmount;
+
+group.rows.forEach((r,i)=>{
+
+let rowAmount=r.scripts*r.rate;
+grandAmount+=rowAmount;
+
+html+=`<tr>`;
+
+if(i===0){
+html+=`
+<td rowspan="${group.rows.length}">${group.sl}</td>
+<td rowspan="${group.rows.length}">${group.emp}</td>
+<td rowspan="${group.rows.length}">${group.name}</td>
+<td rowspan="${group.rows.length}">${totalScripts}</td>`;
+}
+
+html+=`
+<td>${r.subcode}</td>
+<td>${r.scripts}</td>
+<td>${r.rate}</td>
+<td>${rowAmount}</td>`;
+
+if(i===0){
+html+=`
+<td rowspan="${group.rows.length}" class="${totalScripts<5?'minimum':''}">
+${totalAmount}
+</td>`;
+}
+
+html+=`</tr>`;
+});
+
+});
+
+html+=`</tbody>
+<tfoot>
+<tr>
+<td colspan="5">Grand Total</td>
+<td>${grandScripts}</td>
+<td></td>
+<td>${grandAmount}</td>
+<td>${grandTotal}</td>
+</tr>
+</tfoot></table></div>`;
+
+container.innerHTML=html;
+document.getElementById("sheetsArea").appendChild(container);
+
+let btn=document.createElement("button");
+btn.innerText=sheetName;
+btn.className="tab-btn";
+if(index===0) btn.classList.add("active");
+
+btn.onclick=function(){
+document.querySelectorAll(".sheet").forEach(s=>s.classList.remove("active"));
+document.querySelectorAll(".tab-btn").forEach(b=>b.classList.remove("active"));
+container.classList.add("active");
+btn.classList.add("active");
+activeTableId="table_"+index;
+};
+
+document.getElementById("tabs").appendChild(btn);
+
+});
+
+};
+
+reader.readAsArrayBuffer(e.target.files[0]);
+
+});
+
+function searchTable(){
+let input=document.getElementById("searchInput").value.toLowerCase();
+let table=document.getElementById(activeTableId);
+let tr=table.getElementsByTagName("tr");
+
+for(let i=1;i<tr.length;i++){
+let txt=tr[i].innerText.toLowerCase();
+tr[i].style.display=txt.includes(input)?"":"none";
+}
+}
+
+function exportExcel(){
+let table=document.getElementById(activeTableId);
+let wb=XLSX.utils.table_to_book(table,{sheet:"Sheet1"});
+XLSX.writeFile(wb,"Scripts_Evaluation.xlsx");
+}
+
+function exportPDF(){
+const { jsPDF } = window.jspdf;
+let doc=new jsPDF();
+doc.autoTable({ html:"#"+activeTableId });
+doc.save("Scripts_Evaluation.pdf");
+}
+</script>
+
+</body>
+</html>
